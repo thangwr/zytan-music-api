@@ -2,3 +2,5 @@ fastapi
 uvicorn
 yt-dlp
 ytmusicapi
+google-auth
+requests
