@@ -67,5 +67,8 @@ def stream(videoId: str = Query(..., min_length=11, max_length=11)):
         if not audio_url:
             raise RuntimeError("No audio stream returned")
         return {"url": audio_url, "expires": info.get("release_timestamp")}
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Could not extract audio stream: {type(exc).__name__}")
+   except Exception as exc:
+    raise HTTPException(
+        status_code=502,
+        detail=f"Could not extract audio stream: {str(exc)[:800]}"
+    )
