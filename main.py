@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import sys
 
+import yt_dlp
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -19,12 +21,12 @@ from google.auth.transport.requests import AuthorizedSession
 
 
 # ==========================================
-# ZYTAN MUSIC API v3.6
+# ZYTAN MUSIC API v3.7
 # ==========================================
 
 app = FastAPI(
     title="Zytan Music API",
-    version="3.6"
+    version="3.7"
 )
 
 app.add_middleware(
@@ -48,13 +50,11 @@ GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv(
 
 def find_deno():
 
-    # 1. Tìm Deno trong PATH
     deno_path = shutil.which("deno")
 
     if deno_path:
         return deno_path
 
-    # 2. Tìm qua Python package
     try:
         import deno
 
@@ -80,24 +80,14 @@ def find_deno():
     except Exception:
         pass
 
-    # 3. Tìm ở các thư mục phổ biến
     possible_paths = [
         "/usr/bin/deno",
         "/usr/local/bin/deno",
         "/opt/bin/deno",
         "/root/.deno/bin/deno",
         "/vercel/.deno/bin/deno",
-        os.path.join(
-            os.getcwd(),
-            ".deno",
-            "bin",
-            "deno"
-        ),
-        os.path.join(
-            os.getcwd(),
-            "bin",
-            "deno"
-        )
+        os.path.join(os.getcwd(), ".deno", "bin", "deno"),
+        os.path.join(os.getcwd(), "bin", "deno")
     ]
 
     for path in possible_paths:
@@ -154,13 +144,11 @@ def get_deno_info():
 def download_cookies(cookie_path):
 
     if not GOOGLE_SERVICE_ACCOUNT_JSON:
-
         raise RuntimeError(
             "Missing GOOGLE_SERVICE_ACCOUNT_JSON"
         )
 
     if not DRIVE_FILE_ID:
-
         raise RuntimeError(
             "Missing GOOGLE_DRIVE_FILE_ID"
         )
@@ -199,13 +187,11 @@ def download_cookies(cookie_path):
         content = response.content
 
         if not content:
-
             raise RuntimeError(
                 "Downloaded cookies file is empty"
             )
 
         with open(cookie_path, "wb") as file:
-
             file.write(content)
 
         os.chmod(cookie_path, 0o600)
@@ -232,9 +218,7 @@ def create_cookie_file():
     temp.close()
 
     try:
-
         download_cookies(path)
-
         return path
 
     except Exception:
@@ -257,7 +241,6 @@ def youtube_options(cookie_path, debug=False):
         "noplaylist": True,
         "socket_timeout": 30,
         "cookiefile": cookie_path,
-
         "remote_components": [
             "ejs:github"
         ],
@@ -281,16 +264,9 @@ def youtube_options(cookie_path, debug=False):
     return options
 
 
-def get_youtube_info(
-    video_id,
-    cookie_path,
-    debug=False
-):
+def get_youtube_info(video_id, cookie_path, debug=False):
 
-    url = (
-        "https://www.youtube.com/watch?v="
-        + video_id
-    )
+    url = "https://www.youtube.com/watch?v=" + video_id
 
     options = youtube_options(
         cookie_path,
@@ -299,12 +275,10 @@ def get_youtube_info(
 
     with YoutubeDL(options) as ydl:
 
-        info = ydl.extract_info(
+        return ydl.extract_info(
             url,
             download=False
         )
-
-    return info
 
 
 def extract_audio_format(info):
@@ -359,7 +333,7 @@ def home():
     return {
         "app": "Zytan Music API",
         "status": "online",
-        "version": "3.6"
+        "version": "3.7"
     }
 
 
@@ -369,11 +343,7 @@ def home():
 
 @app.get("/search")
 def search(
-    q: str = Query(
-        ...,
-        min_length=1,
-        max_length=200
-    )
+    q: str = Query(..., min_length=1, max_length=200)
 ):
 
     try:
@@ -395,34 +365,24 @@ def search(
                 continue
 
             songs.append({
-
                 "title": item.get("title"),
-
                 "artist": ", ".join(
                     artist.get("name", "")
                     for artist in artists
                 ),
-
                 "duration": item.get("duration"),
-
                 "videoId": video_id,
-
                 "thumbnail": (
                     thumbnails[-1].get("url")
-                    if thumbnails
-                    else None
+                    if thumbnails else None
                 ),
-
                 "url": (
                     "https://music.youtube.com/watch?v="
                     + video_id
                 )
-
             })
 
-        return {
-            "results": songs
-        }
+        return {"results": songs}
 
     except Exception as exc:
 
@@ -438,17 +398,10 @@ def search(
 
 @app.get("/stream")
 def stream(
-    videoId: str = Query(
-        ...,
-        min_length=11,
-        max_length=11
-    )
+    videoId: str = Query(..., min_length=11, max_length=11)
 ):
 
-    if not re.fullmatch(
-        r"[A-Za-z0-9_-]{11}",
-        videoId
-    ):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", videoId):
 
         raise HTTPException(
             status_code=400,
@@ -463,34 +416,23 @@ def stream(
 
         info = get_youtube_info(
             videoId,
-            cookie_path,
-            debug=False
+            cookie_path
         )
 
         selected = extract_audio_format(info)
 
         if not selected or not selected.get("url"):
 
-            raise RuntimeError(
-                "No audio format available"
-            )
+            raise RuntimeError("No audio format available")
 
         return {
-
             "title": info.get("title"),
-
             "artist": info.get("uploader"),
-
             "videoId": videoId,
-
             "url": selected["url"],
-
             "format_id": selected["format_id"],
-
             "ext": selected["ext"],
-
             "abr": selected["abr"]
-
         }
 
     except Exception as exc:
@@ -506,28 +448,20 @@ def stream(
 
             try:
                 os.remove(cookie_path)
-
             except OSError:
                 pass
 
 
 # ==========================================
-# DEBUG YOUTUBE FORMATS
+# DEBUG
 # ==========================================
 
 @app.get("/debug")
 def debug(
-    videoId: str = Query(
-        ...,
-        min_length=11,
-        max_length=11
-    )
+    videoId: str = Query(..., min_length=11, max_length=11)
 ):
 
-    if not re.fullmatch(
-        r"[A-Za-z0-9_-]{11}",
-        videoId
-    ):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", videoId):
 
         raise HTTPException(
             status_code=400,
@@ -553,29 +487,18 @@ def debug(
         for item in formats:
 
             available.append({
-
                 "format_id": item.get("format_id"),
-
                 "ext": item.get("ext"),
-
                 "acodec": item.get("acodec"),
-
                 "vcodec": item.get("vcodec"),
-
                 "abr": item.get("abr")
-
             })
 
         return {
-
             "videoId": videoId,
-
             "title": info.get("title"),
-
             "format_count": len(available),
-
             "formats": available
-
         }
 
     except Exception as exc:
@@ -591,7 +514,6 @@ def debug(
 
             try:
                 os.remove(cookie_path)
-
             except OSError:
                 pass
 
@@ -606,51 +528,34 @@ def check_deno():
     info = get_deno_info()
 
     return {
-
         "deno": info["installed"],
-
         "path": info["path"],
-
         "version": info["version"],
-
         "error": info["error"],
-
         "python": sys.executable,
-
         "path_env": os.environ.get("PATH", "")
-
     }
 
 
 # ==========================================
-# HEALTH CHECK
+# HEALTH
 # ==========================================
 
 @app.get("/health")
 def health():
 
-    deno_info = get_deno_info()
-
     return {
-
         "app": "Zytan Music API",
-
         "status": "online",
-
-        "version": "3.6",
-
+        "version": "3.7",
         "ytmusic": True,
-
         "yt_dlp": True,
-
+        "yt_dlp_version": yt_dlp.version.__version__,
         "google_drive_configured": bool(
             GOOGLE_SERVICE_ACCOUNT_JSON
         ),
-
         "drive_file_configured": bool(
             DRIVE_FILE_ID
         ),
-
-        "deno": deno_info
-
+        "deno": get_deno_info()
     }
