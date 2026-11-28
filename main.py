@@ -13,7 +13,7 @@ from google.oauth2 import service_account
 from google.auth.transport.requests import AuthorizedSession
 
 
-app = FastAPI(title="Zytan Music API", version="3.1")
+app = FastAPI(title="Zytan Music API", version="3.2")
 
 app.add_middleware(
     CORSMiddleware,
@@ -25,7 +25,9 @@ app.add_middleware(
 yt = YTMusic()
 
 DRIVE_FILE_ID = os.getenv("GOOGLE_DRIVE_FILE_ID", "")
-GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "")
+GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv(
+    "GOOGLE_SERVICE_ACCOUNT_JSON", ""
+)
 
 
 def download_cookies(cookie_path):
@@ -40,7 +42,9 @@ def download_cookies(cookie_path):
 
         credentials = service_account.Credentials.from_service_account_info(
             service_info,
-            scopes=["https://www.googleapis.com/auth/drive.readonly"]
+            scopes=[
+                "https://www.googleapis.com/auth/drive.readonly"
+            ]
         )
 
         session = AuthorizedSession(credentials)
@@ -66,7 +70,9 @@ def download_cookies(cookie_path):
         return True
 
     except Exception as exc:
-        raise RuntimeError("Google Drive error: " + str(exc)[:500])
+        raise RuntimeError(
+            "Google Drive error: " + str(exc)[:500]
+        )
 
 
 @app.get("/")
@@ -74,12 +80,14 @@ def home():
     return {
         "app": "Zytan Music API",
         "status": "online",
-        "version": "3.1"
+        "version": "3.2"
     }
 
 
 @app.get("/search")
-def search(q: str = Query(..., min_length=1, max_length=200)):
+def search(
+    q: str = Query(..., min_length=1, max_length=200)
+):
     try:
         results = yt.search(q, filter="songs")
 
@@ -142,21 +150,18 @@ def stream(
         ) as temp_file:
             cookie_path = temp_file.name
 
+        # Tải cookies từ Google Drive
         download_cookies(cookie_path)
 
+        # Không ép YouTube client
         options = {
-            "format": "bestaudio",
+            "format": "bestaudio/best",
             "quiet": True,
             "no_warnings": False,
             "noplaylist": True,
             "skip_download": True,
             "socket_timeout": 30,
             "cookiefile": cookie_path,
-            "extractor_args": {
-                "youtube": {
-                    "player_client": ["android", "web"]
-                }
-            },
         }
 
         youtube_url = (
@@ -171,6 +176,7 @@ def stream(
 
         audio_url = info.get("url")
 
+        # Tìm format có âm thanh nếu URL chính không có
         if not audio_url:
             formats = (
                 info.get("requested_formats")
@@ -180,7 +186,7 @@ def stream(
 
             candidates = [
                 fmt for fmt in formats
-                if fmt.get("acodec") != "none"
+                if fmt.get("acodec") not in (None, "none")
                 and fmt.get("url")
             ]
 
@@ -191,10 +197,13 @@ def stream(
                     ),
                     reverse=True
                 )
+
                 audio_url = candidates[0]["url"]
 
         if not audio_url:
-            raise RuntimeError("No audio stream returned")
+            raise RuntimeError(
+                "No audio format available from YouTube"
+            )
 
         return {
             "title": info.get("title"),
