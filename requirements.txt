@@ -4,3 +4,4 @@ yt-dlp[default]
 ytmusicapi
 google-auth
 requests
+deno
