@@ -3,8 +3,10 @@ import os
 import re
 import json
 import shutil
+import stat
 import subprocess
 import tempfile
+import sys
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,12 +19,12 @@ from google.auth.transport.requests import AuthorizedSession
 
 
 # ==========================================
-# ZYTAN MUSIC API v3.5
+# ZYTAN MUSIC API v3.6
 # ==========================================
 
 app = FastAPI(
     title="Zytan Music API",
-    version="3.5"
+    version="3.6"
 )
 
 app.add_middleware(
@@ -46,13 +48,39 @@ GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv(
 
 def find_deno():
 
-    # Kiểm tra PATH trước
+    # 1. Tìm Deno trong PATH
     deno_path = shutil.which("deno")
 
     if deno_path:
         return deno_path
 
-    # Kiểm tra các vị trí thường gặp
+    # 2. Tìm qua Python package
+    try:
+        import deno
+
+        finder = getattr(deno, "find_deno_bin", None)
+
+        if finder:
+            deno_path = finder()
+
+            if deno_path and os.path.isfile(deno_path):
+
+                current_mode = os.stat(deno_path).st_mode
+
+                os.chmod(
+                    deno_path,
+                    current_mode
+                    | stat.S_IXUSR
+                    | stat.S_IXGRP
+                    | stat.S_IXOTH
+                )
+
+                return deno_path
+
+    except Exception:
+        pass
+
+    # 3. Tìm ở các thư mục phổ biến
     possible_paths = [
         "/usr/bin/deno",
         "/usr/local/bin/deno",
@@ -73,6 +101,7 @@ def find_deno():
     ]
 
     for path in possible_paths:
+
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
 
@@ -84,6 +113,7 @@ def get_deno_info():
     deno_path = find_deno()
 
     if not deno_path:
+
         return {
             "installed": False,
             "path": None,
@@ -92,6 +122,7 @@ def get_deno_info():
         }
 
     try:
+
         result = subprocess.run(
             [deno_path, "--version"],
             capture_output=True,
@@ -107,6 +138,7 @@ def get_deno_info():
         }
 
     except Exception as exc:
+
         return {
             "installed": False,
             "path": deno_path,
@@ -122,16 +154,19 @@ def get_deno_info():
 def download_cookies(cookie_path):
 
     if not GOOGLE_SERVICE_ACCOUNT_JSON:
+
         raise RuntimeError(
             "Missing GOOGLE_SERVICE_ACCOUNT_JSON"
         )
 
     if not DRIVE_FILE_ID:
+
         raise RuntimeError(
             "Missing GOOGLE_DRIVE_FILE_ID"
         )
 
     try:
+
         service_info = json.loads(
             GOOGLE_SERVICE_ACCOUNT_JSON
         )
@@ -164,11 +199,13 @@ def download_cookies(cookie_path):
         content = response.content
 
         if not content:
+
             raise RuntimeError(
                 "Downloaded cookies file is empty"
             )
 
         with open(cookie_path, "wb") as file:
+
             file.write(content)
 
         os.chmod(cookie_path, 0o600)
@@ -176,6 +213,7 @@ def download_cookies(cookie_path):
         return True
 
     except Exception as exc:
+
         raise RuntimeError(
             "Google Drive error: " + str(exc)[:500]
         )
@@ -194,10 +232,13 @@ def create_cookie_file():
     temp.close()
 
     try:
+
         download_cookies(path)
+
         return path
 
     except Exception:
+
         if os.path.exists(path):
             os.remove(path)
 
@@ -222,10 +263,10 @@ def youtube_options(cookie_path, debug=False):
         ],
     }
 
-    # Chỉ cấu hình Deno khi executable thực sự tồn tại
     deno_path = find_deno()
 
     if deno_path:
+
         options["js_runtimes"] = {
             "deno": {
                 "path": deno_path
@@ -233,6 +274,7 @@ def youtube_options(cookie_path, debug=False):
         }
 
     if not debug:
+
         options["format"] = "bestaudio/best"
         options["skip_download"] = True
 
@@ -256,6 +298,7 @@ def get_youtube_info(
     )
 
     with YoutubeDL(options) as ydl:
+
         info = ydl.extract_info(
             url,
             download=False
@@ -272,6 +315,7 @@ def extract_audio_format(info):
         audio_url
         and info.get("acodec") not in (None, "none")
     ):
+
         return {
             "url": audio_url,
             "format_id": info.get("format_id"),
@@ -315,7 +359,7 @@ def home():
     return {
         "app": "Zytan Music API",
         "status": "online",
-        "version": "3.5"
+        "version": "3.6"
     }
 
 
@@ -333,6 +377,7 @@ def search(
 ):
 
     try:
+
         results = yt.search(
             q,
             filter="songs"
@@ -350,6 +395,7 @@ def search(
                 continue
 
             songs.append({
+
                 "title": item.get("title"),
 
                 "artist": ", ".join(
@@ -371,6 +417,7 @@ def search(
                     "https://music.youtube.com/watch?v="
                     + video_id
                 )
+
             })
 
         return {
@@ -429,13 +476,21 @@ def stream(
             )
 
         return {
+
             "title": info.get("title"),
+
             "artist": info.get("uploader"),
+
             "videoId": videoId,
+
             "url": selected["url"],
+
             "format_id": selected["format_id"],
+
             "ext": selected["ext"],
+
             "abr": selected["abr"]
+
         }
 
     except Exception as exc:
@@ -498,18 +553,29 @@ def debug(
         for item in formats:
 
             available.append({
+
                 "format_id": item.get("format_id"),
+
                 "ext": item.get("ext"),
+
                 "acodec": item.get("acodec"),
+
                 "vcodec": item.get("vcodec"),
+
                 "abr": item.get("abr")
+
             })
 
         return {
+
             "videoId": videoId,
+
             "title": info.get("title"),
+
             "format_count": len(available),
+
             "formats": available
+
         }
 
     except Exception as exc:
@@ -540,33 +606,51 @@ def check_deno():
     info = get_deno_info()
 
     return {
+
         "deno": info["installed"],
+
         "path": info["path"],
+
         "version": info["version"],
+
         "error": info["error"],
-        "python": os.sys.executable,
+
+        "python": sys.executable,
+
         "path_env": os.environ.get("PATH", "")
+
     }
 
 
 # ==========================================
-# CHECK CONFIGURATION
+# HEALTH CHECK
 # ==========================================
 
 @app.get("/health")
 def health():
 
+    deno_info = get_deno_info()
+
     return {
+
         "app": "Zytan Music API",
+
         "status": "online",
-        "version": "3.5",
+
+        "version": "3.6",
+
         "ytmusic": True,
+
         "yt_dlp": True,
+
         "google_drive_configured": bool(
             GOOGLE_SERVICE_ACCOUNT_JSON
         ),
+
         "drive_file_configured": bool(
             DRIVE_FILE_ID
         ),
-        "deno": get_deno_info()
+
+        "deno": deno_info
+
     }
