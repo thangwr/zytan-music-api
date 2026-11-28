@@ -13,7 +13,7 @@ from google.oauth2 import service_account
 from google.auth.transport.requests import AuthorizedSession
 
 
-app = FastAPI(title="Zytan Music API", version="3.2")
+app = FastAPI(title="Zytan Music API", version="3.3")
 
 app.add_middleware(
     CORSMiddleware,
@@ -57,13 +57,13 @@ def download_cookies(cookie_path):
         response = session.get(url, timeout=30)
         response.raise_for_status()
 
-        cookie_content = response.content
+        content = response.content
 
-        if not cookie_content:
-            raise RuntimeError("Downloaded cookies file is empty")
+        if not content:
+            raise RuntimeError("Cookies file is empty")
 
         with open(cookie_path, "wb") as file:
-            file.write(cookie_content)
+            file.write(content)
 
         os.chmod(cookie_path, 0o600)
 
@@ -75,12 +75,87 @@ def download_cookies(cookie_path):
         )
 
 
+def create_cookie_file():
+    temp = tempfile.NamedTemporaryFile(
+        mode="wb",
+        suffix=".txt",
+        prefix="zytan-",
+        delete=False
+    )
+    path = temp.name
+    temp.close()
+
+    try:
+        download_cookies(path)
+        return path
+    except Exception:
+        if os.path.exists(path):
+            os.remove(path)
+        raise
+
+
+def get_youtube_info(video_id, cookie_path, list_formats=False):
+    options = {
+        "format": None if list_formats else "bestaudio/best",
+        "quiet": True,
+        "no_warnings": False,
+        "noplaylist": True,
+        "skip_download": True,
+        "socket_timeout": 30,
+        "cookiefile": cookie_path,
+        "ignoreerrors": False,
+    }
+
+    with YoutubeDL(options) as ydl:
+        return ydl.extract_info(
+            f"https://www.youtube.com/watch?v={video_id}",
+            download=False
+        )
+
+
+def extract_audio_format(info):
+    audio_url = info.get("url")
+
+    if audio_url and info.get("acodec") not in (None, "none"):
+        return {
+            "url": audio_url,
+            "format_id": info.get("format_id"),
+            "ext": info.get("ext"),
+            "abr": info.get("abr"),
+        }
+
+    formats = info.get("formats") or []
+
+    candidates = [
+        item for item in formats
+        if item.get("url")
+        and item.get("acodec") not in (None, "none")
+    ]
+
+    if not candidates:
+        return None
+
+    candidates.sort(
+        key=lambda item: item.get("abr") or 0,
+        reverse=True
+    )
+
+    selected = candidates[0]
+
+    return {
+        "url": selected.get("url"),
+        "format_id": selected.get("format_id"),
+        "ext": selected.get("ext"),
+        "abr": selected.get("abr"),
+    }
+
+
 @app.get("/")
 def home():
     return {
         "app": "Zytan Music API",
         "status": "online",
-        "version": "3.2"
+        "version": "3.3"
     }
 
 
@@ -90,7 +165,6 @@ def search(
 ):
     try:
         results = yt.search(q, filter="songs")
-
         songs = []
 
         for item in results[:20]:
@@ -141,81 +215,96 @@ def stream(
     cookie_path = None
 
     try:
-        # Tạo file cookies riêng cho từng request
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            suffix=".txt",
-            prefix="zytan-cookies-",
-            delete=False
-        ) as temp_file:
-            cookie_path = temp_file.name
+        cookie_path = create_cookie_file()
 
-        # Tải cookies từ Google Drive
-        download_cookies(cookie_path)
-
-        # Không ép YouTube client
-        options = {
-            "format": "bestaudio/best",
-            "quiet": True,
-            "no_warnings": False,
-            "noplaylist": True,
-            "skip_download": True,
-            "socket_timeout": 30,
-            "cookiefile": cookie_path,
-        }
-
-        youtube_url = (
-            f"https://www.youtube.com/watch?v={videoId}"
+        info = get_youtube_info(
+            videoId,
+            cookie_path,
+            list_formats=False
         )
 
-        with YoutubeDL(options) as ydl:
-            info = ydl.extract_info(
-                youtube_url,
-                download=False
-            )
+        selected = extract_audio_format(info)
 
-        audio_url = info.get("url")
-
-        # Tìm format có âm thanh nếu URL chính không có
-        if not audio_url:
-            formats = (
-                info.get("requested_formats")
-                or info.get("formats")
-                or []
-            )
-
-            candidates = [
-                fmt for fmt in formats
-                if fmt.get("acodec") not in (None, "none")
-                and fmt.get("url")
-            ]
-
-            if candidates:
-                candidates.sort(
-                    key=lambda fmt: (
-                        fmt.get("abr") or 0
-                    ),
-                    reverse=True
-                )
-
-                audio_url = candidates[0]["url"]
-
-        if not audio_url:
+        if not selected or not selected.get("url"):
             raise RuntimeError(
-                "No audio format available from YouTube"
+                "No audio format available. Check /debug"
             )
 
         return {
             "title": info.get("title"),
             "artist": info.get("uploader"),
             "videoId": videoId,
-            "url": audio_url
+            "url": selected["url"],
+            "format_id": selected["format_id"],
+            "ext": selected["ext"],
+            "abr": selected["abr"],
         }
 
     except Exception as exc:
         raise HTTPException(
             status_code=502,
             detail="Stream error: " + str(exc)[:800]
+        )
+
+    finally:
+        if cookie_path and os.path.exists(cookie_path):
+            try:
+                os.remove(cookie_path)
+            except OSError:
+                pass
+
+
+@app.get("/debug")
+def debug(
+    videoId: str = Query(..., min_length=11, max_length=11)
+):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", videoId):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid videoId"
+        )
+
+    cookie_path = None
+
+    try:
+        cookie_path = create_cookie_file()
+
+        # Lấy thông tin video và toàn bộ format,
+        # không yêu cầu yt-dlp chọn một format cụ thể.
+        info = get_youtube_info(
+            videoId,
+            cookie_path,
+            list_formats=True
+        )
+
+        formats = info.get("formats") or []
+
+        available = []
+
+        for item in formats:
+            available.append({
+                "format_id": item.get("format_id"),
+                "ext": item.get("ext"),
+                "acodec": item.get("acodec"),
+                "vcodec": item.get("vcodec"),
+                "abr": item.get("abr"),
+                "audio_only": (
+                    item.get("acodec") not in (None, "none")
+                    and item.get("vcodec") == "none"
+                )
+            })
+
+        return {
+            "videoId": videoId,
+            "title": info.get("title"),
+            "format_count": len(available),
+            "formats": available
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Debug error: " + str(exc)[:1000]
         )
 
     finally:
