@@ -2,8 +2,8 @@
 import os
 import re
 import json
+import tempfile
 
-import requests
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from ytmusicapi import YTMusic
@@ -13,14 +13,7 @@ from google.oauth2 import service_account
 from google.auth.transport.requests import AuthorizedSession
 
 
-# =====================================
-# ZYTAN MUSIC API
-# =====================================
-
-app = FastAPI(
-    title="Zytan Music API",
-    version="3.0"
-)
+app = FastAPI(title="Zytan Music API", version="3.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,119 +25,67 @@ app.add_middleware(
 yt = YTMusic()
 
 DRIVE_FILE_ID = os.getenv("GOOGLE_DRIVE_FILE_ID", "")
-
-GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv(
-    "GOOGLE_SERVICE_ACCOUNT_JSON", ""
-)
-
-COOKIE_PATH = "/tmp/zytan-cookies.txt"
+GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "")
 
 
-# =====================================
-# GOOGLE DRIVE AUTHENTICATION
-# =====================================
-
-def download_cookies():
-
+def download_cookies(cookie_path):
     if not GOOGLE_SERVICE_ACCOUNT_JSON:
-        raise RuntimeError(
-            "Missing GOOGLE_SERVICE_ACCOUNT_JSON"
-        )
+        raise RuntimeError("Missing GOOGLE_SERVICE_ACCOUNT_JSON")
 
     if not DRIVE_FILE_ID:
-        raise RuntimeError(
-            "Missing GOOGLE_DRIVE_FILE_ID"
-        )
+        raise RuntimeError("Missing GOOGLE_DRIVE_FILE_ID")
 
     try:
-        service_info = json.loads(
-            GOOGLE_SERVICE_ACCOUNT_JSON
-        )
+        service_info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
 
-        credentials = (
-            service_account.Credentials
-            .from_service_account_info(
-                service_info,
-                scopes=[
-                    "https://www.googleapis.com/auth/drive.readonly"
-                ]
-            )
+        credentials = service_account.Credentials.from_service_account_info(
+            service_info,
+            scopes=["https://www.googleapis.com/auth/drive.readonly"]
         )
 
         session = AuthorizedSession(credentials)
 
         url = (
-            "https://www.googleapis.com/drive/v3/files/"
-            + DRIVE_FILE_ID
-            + "?alt=media"
+            f"https://www.googleapis.com/drive/v3/files/"
+            f"{DRIVE_FILE_ID}?alt=media"
         )
 
-        response = session.get(
-            url,
-            timeout=30
-        )
-
+        response = session.get(url, timeout=30)
         response.raise_for_status()
 
         cookie_content = response.content
 
         if not cookie_content:
-            raise RuntimeError(
-                "Downloaded cookies file is empty"
-            )
+            raise RuntimeError("Downloaded cookies file is empty")
 
-        with open(COOKIE_PATH, "wb") as f:
-            f.write(cookie_content)
+        with open(cookie_path, "wb") as file:
+            file.write(cookie_content)
 
-        os.chmod(COOKIE_PATH, 0o600)
+        os.chmod(cookie_path, 0o600)
 
         return True
 
     except Exception as exc:
-        raise RuntimeError(
-            "Google Drive error: "
-            + str(exc)[:500]
-        )
+        raise RuntimeError("Google Drive error: " + str(exc)[:500])
 
-
-# =====================================
-# HOME
-# =====================================
 
 @app.get("/")
 def home():
-
     return {
         "app": "Zytan Music API",
         "status": "online",
-        "version": "3.0"
+        "version": "3.1"
     }
 
 
-# =====================================
-# SEARCH MUSIC
-# =====================================
-
 @app.get("/search")
-def search(
-    q: str = Query(
-        ...,
-        min_length=1,
-        max_length=200
-    )
-):
-
+def search(q: str = Query(..., min_length=1, max_length=200)):
     try:
-
-        results = yt.search(
-            q,
-            filter="songs"
-        )
+        results = yt.search(q, filter="songs")
 
         songs = []
 
         for item in results[:20]:
-
             artists = item.get("artists", [])
             thumbnails = item.get("thumbnails", [])
             video_id = item.get("videoId")
@@ -153,99 +94,84 @@ def search(
                 continue
 
             songs.append({
-
                 "title": item.get("title"),
-
                 "artist": ", ".join(
                     artist.get("name", "")
                     for artist in artists
                 ),
-
                 "duration": item.get("duration"),
-
                 "videoId": video_id,
-
                 "thumbnail": (
                     thumbnails[-1].get("url")
                     if thumbnails else None
                 ),
-
                 "url": (
                     "https://music.youtube.com/watch?v="
                     + video_id
                 )
-
             })
 
-        return {
-            "results": songs
-        }
+        return {"results": songs}
 
     except Exception as exc:
-
         raise HTTPException(
             status_code=502,
             detail="Search error: " + str(exc)[:500]
         )
 
 
-# =====================================
-# STREAM MUSIC
-# =====================================
-
 @app.get("/stream")
 def stream(
-    videoId: str = Query(
-        ...,
-        min_length=11,
-        max_length=11
-    )
+    videoId: str = Query(..., min_length=11, max_length=11)
 ):
-
-    if not re.fullmatch(
-        r"[A-Za-z0-9_-]{11}",
-        videoId
-    ):
-
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", videoId):
         raise HTTPException(
             status_code=400,
             detail="Invalid videoId"
         )
 
-    try:
+    cookie_path = None
 
-        # Download private cookies from Google Drive
-        download_cookies()
+    try:
+        # Tạo file cookies riêng cho từng request
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            suffix=".txt",
+            prefix="zytan-cookies-",
+            delete=False
+        ) as temp_file:
+            cookie_path = temp_file.name
+
+        download_cookies(cookie_path)
 
         options = {
-
-            "format": "bestaudio/best",
-
+            "format": "bestaudio",
             "quiet": True,
-
-            "no_warnings": True,
-
+            "no_warnings": False,
             "noplaylist": True,
-
             "skip_download": True,
-
-            "socket_timeout": 20,
-
-            "cookiefile": COOKIE_PATH,
-
+            "socket_timeout": 30,
+            "cookiefile": cookie_path,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android", "web"]
+                }
+            },
         }
 
-        with YoutubeDL(options) as ydl:
+        youtube_url = (
+            f"https://www.youtube.com/watch?v={videoId}"
+        )
 
+        with YoutubeDL(options) as ydl:
             info = ydl.extract_info(
-                f"https://www.youtube.com/watch?v={videoId}",
+                youtube_url,
                 download=False
             )
 
         audio_url = info.get("url")
 
         if not audio_url:
-
             formats = (
                 info.get("requested_formats")
                 or info.get("formats")
@@ -253,46 +179,39 @@ def stream(
             )
 
             candidates = [
-                item for item in formats
-                if item.get("acodec") != "none"
-                and item.get("url")
+                fmt for fmt in formats
+                if fmt.get("acodec") != "none"
+                and fmt.get("url")
             ]
 
             if candidates:
-                audio_url = candidates[-1]["url"]
+                candidates.sort(
+                    key=lambda fmt: (
+                        fmt.get("abr") or 0
+                    ),
+                    reverse=True
+                )
+                audio_url = candidates[0]["url"]
 
         if not audio_url:
-
-            raise RuntimeError(
-                "No audio stream returned"
-            )
+            raise RuntimeError("No audio stream returned")
 
         return {
-
             "title": info.get("title"),
-
             "artist": info.get("uploader"),
-
             "videoId": videoId,
-
-            "url": audio_url,
-
+            "url": audio_url
         }
 
     except Exception as exc:
-
         raise HTTPException(
             status_code=502,
             detail="Stream error: " + str(exc)[:800]
         )
 
     finally:
-
-        # Remove temporary cookies file
-        try:
-
-            if os.path.exists(COOKIE_PATH):
-                os.remove(COOKIE_PATH)
-
-        except OSError:
-            pass
+        if cookie_path and os.path.exists(cookie_path):
+            try:
+                os.remove(cookie_path)
+            except OSError:
+                pass
