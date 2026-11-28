@@ -1,7 +1,7 @@
-
 fastapi
 uvicorn
-yt-dlp[default,deno]
+yt-dlp[default,deno]>=2026.1.18
 ytmusicapi
 google-auth
 requests
+
