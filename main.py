@@ -17,12 +17,12 @@ from google.auth.transport.requests import AuthorizedSession
 
 
 # ==========================================
-# ZYTAN MUSIC API
+# ZYTAN MUSIC API v3.5
 # ==========================================
 
 app = FastAPI(
     title="Zytan Music API",
-    version="3.4"
+    version="3.5"
 )
 
 app.add_middleware(
@@ -32,14 +32,87 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Khởi tạo YouTube Music
 yt = YTMusic()
 
-# Google Drive credentials
 DRIVE_FILE_ID = os.getenv("GOOGLE_DRIVE_FILE_ID", "")
 GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv(
     "GOOGLE_SERVICE_ACCOUNT_JSON", ""
 )
+
+
+# ==========================================
+# DENO DETECTION
+# ==========================================
+
+def find_deno():
+
+    # Kiểm tra PATH trước
+    deno_path = shutil.which("deno")
+
+    if deno_path:
+        return deno_path
+
+    # Kiểm tra các vị trí thường gặp
+    possible_paths = [
+        "/usr/bin/deno",
+        "/usr/local/bin/deno",
+        "/opt/bin/deno",
+        "/root/.deno/bin/deno",
+        "/vercel/.deno/bin/deno",
+        os.path.join(
+            os.getcwd(),
+            ".deno",
+            "bin",
+            "deno"
+        ),
+        os.path.join(
+            os.getcwd(),
+            "bin",
+            "deno"
+        )
+    ]
+
+    for path in possible_paths:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+
+    return None
+
+
+def get_deno_info():
+
+    deno_path = find_deno()
+
+    if not deno_path:
+        return {
+            "installed": False,
+            "path": None,
+            "version": None,
+            "error": "Deno executable not found"
+        }
+
+    try:
+        result = subprocess.run(
+            [deno_path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+
+        return {
+            "installed": result.returncode == 0,
+            "path": deno_path,
+            "version": result.stdout.strip(),
+            "error": result.stderr.strip() or None
+        }
+
+    except Exception as exc:
+        return {
+            "installed": False,
+            "path": deno_path,
+            "version": None,
+            "error": str(exc)
+        }
 
 
 # ==========================================
@@ -144,16 +217,20 @@ def youtube_options(cookie_path, debug=False):
         "socket_timeout": 30,
         "cookiefile": cookie_path,
 
-        # JavaScript runtime
-        "js_runtimes": {
-            "deno": {}
-        },
-
-        # EJS challenge components
         "remote_components": [
             "ejs:github"
         ],
     }
+
+    # Chỉ cấu hình Deno khi executable thực sự tồn tại
+    deno_path = find_deno()
+
+    if deno_path:
+        options["js_runtimes"] = {
+            "deno": {
+                "path": deno_path
+            }
+        }
 
     if not debug:
         options["format"] = "bestaudio/best"
@@ -238,7 +315,7 @@ def home():
     return {
         "app": "Zytan Music API",
         "status": "online",
-        "version": "3.4"
+        "version": "3.5"
     }
 
 
@@ -460,34 +537,36 @@ def debug(
 @app.get("/check-deno")
 def check_deno():
 
-    deno_path = shutil.which("deno")
+    info = get_deno_info()
 
-    if not deno_path:
+    return {
+        "deno": info["installed"],
+        "path": info["path"],
+        "version": info["version"],
+        "error": info["error"],
+        "python": os.sys.executable,
+        "path_env": os.environ.get("PATH", "")
+    }
 
-        return {
-            "deno": False,
-            "message": "Deno not found"
-        }
 
-    try:
+# ==========================================
+# CHECK CONFIGURATION
+# ==========================================
 
-        result = subprocess.run(
-            [deno_path, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=10
-        )
+@app.get("/health")
+def health():
 
-        return {
-            "deno": result.returncode == 0,
-            "path": deno_path,
-            "version": result.stdout,
-            "error": result.stderr
-        }
-
-    except Exception as exc:
-
-        return {
-            "deno": False,
-            "error": str(exc)
-        }
+    return {
+        "app": "Zytan Music API",
+        "status": "online",
+        "version": "3.5",
+        "ytmusic": True,
+        "yt_dlp": True,
+        "google_drive_configured": bool(
+            GOOGLE_SERVICE_ACCOUNT_JSON
+        ),
+        "drive_file_configured": bool(
+            DRIVE_FILE_ID
+        ),
+        "deno": get_deno_info()
+    }
