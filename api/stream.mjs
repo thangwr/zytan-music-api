@@ -1,7 +1,6 @@
 
 import { Innertube, Platform } from "youtubei.js";
 
-// JavaScript interpreter dùng để giải mã player script
 Platform.shim.eval = async (data) => {
   return new Function(data.output)();
 };
@@ -15,24 +14,20 @@ async function getClient() {
       location: "VN"
     });
   }
-
   return clientPromise;
 }
 
 function getAudioFormats(info) {
   const streaming = info?.streaming_data;
-
   if (!streaming) return [];
 
   return [
     ...(streaming.adaptive_formats || []),
     ...(streaming.formats || [])
-  ].filter(format => {
-    return (
-      format.has_audio === true ||
-      String(format.mime_type || "").startsWith("audio/")
-    );
-  });
+  ].filter(f =>
+    f.has_audio === true ||
+    String(f.mime_type || "").startsWith("audio/")
+  );
 }
 
 export default async function handler(req, res) {
@@ -74,17 +69,11 @@ export default async function handler(req, res) {
 
     for (const client of clients) {
       try {
-        console.log("Trying YouTube client:", client);
-
         const result = await yt.getBasicInfo(videoId, {
           client
         });
 
         const formats = getAudioFormats(result);
-
-        console.log(
-          `Client ${client}: ${formats.length} audio formats`
-        );
 
         attempts.push({
           client,
@@ -94,9 +83,7 @@ export default async function handler(req, res) {
             result.playability_status?.status || null
         });
 
-        if (!info) {
-          info = result;
-        }
+        if (!info) info = result;
 
         if (formats.length > 0) {
           const format = result.chooseFormat({
@@ -112,11 +99,6 @@ export default async function handler(req, res) {
           }
         }
       } catch (error) {
-        console.error(
-          `YouTube client ${client} failed:`,
-          error.message
-        );
-
         attempts.push({
           client,
           error: String(error.message || error).slice(0, 300)
@@ -124,7 +106,6 @@ export default async function handler(req, res) {
       }
     }
 
-    // Không có dữ liệu âm thanh từ bất kỳ client nào
     if (!selectedFormat) {
       return res.status(502).json({
         status: "error",
@@ -139,7 +120,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // Giải mã URL âm thanh
     const audioUrl = await selectedFormat.decipher(
       yt.session.player
     );
