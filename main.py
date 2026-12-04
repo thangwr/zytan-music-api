@@ -29,6 +29,55 @@ app = FastAPI(
     version="3.7"
 )
 
+
+# ==========================================
+# CHECK NODE.JS
+# ==========================================
+
+@app.get("/check-node")
+def check_node():
+
+    node_path = shutil.which("node")
+
+    if not node_path:
+        return {
+            "node": False,
+            "path": None,
+            "version": None,
+            "error": "Node.js executable not found"
+        }
+
+    try:
+        result = subprocess.run(
+            [node_path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+
+        return {
+            "node": result.returncode == 0,
+            "path": node_path,
+            "version": result.stdout.strip(),
+            "error": result.stderr.strip() or None
+        }
+
+    except Exception as exc:
+        return {
+            "node": False,
+            "path": node_path,
+            "version": None,
+            "error": str(exc)
+        }
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
