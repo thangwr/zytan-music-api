@@ -14,7 +14,11 @@
   "routes": [
     {
       "src": "^/stream-node$",
-      "dest": "/api/stream"
+      "dest": "/api/stream.mjs"
+    },
+    {
+      "src": "^/api/stream$",
+      "dest": "/api/stream.mjs"
     },
     {
       "src": "^/(.*)$",
@@ -22,3 +26,4 @@
     }
   ]
 }
+
